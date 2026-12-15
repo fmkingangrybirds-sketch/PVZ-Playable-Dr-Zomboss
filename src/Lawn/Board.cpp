@@ -60,7 +60,6 @@
 #include "../PvzpLib/PvzpFoley.h"
 #include "Widget/SeedChooserScreen.h"
 #include "../PvzpLib/Attachment.h"
-#include "../PvzpLib/FilterEffect.h"
 #include "../PvzpLib/Reanimator.h"
 #include "widget/Dialog.h"
 #include "misc/MTRand.h"
@@ -272,16 +271,6 @@ void Board::DisposeBoard()
 	mApp->mZenGarden->mBoard = nullptr;
 	mApp->CrazyDaveDie();
 	mApp->mEffectSystem->EffectSystemFreeAll();
-
-	// A replacement board may reuse these groups before this widget is destroyed.
-	mResourceGroups.Release();
-	if (mCutScene)
-		mCutScene->mResourceGroups.Release();
-#ifdef PVZP_LOW_MEMORY
-	ReanimatorFreeUnusedDefinitions();
-	FilterEffectDisposeForApp();
-	mApp->DiscardReloadableImageBits();
-#endif
 }
 
 bool Board::AreEnemyZombiesOnScreen()
@@ -812,41 +801,39 @@ int Board::GetLevelRandSeed()
 
 void Board::LoadBackgroundImages()
 {
-	mResourceGroups.Release();
-
 	switch (mBackground)
 	{
 	case BackgroundType::BACKGROUND_1_DAY:
-		mResourceGroups.Acquire("DelayLoad_Background1");
+		mApp->LoadGroup("DelayLoad_Background1", 0);
 		if ((mApp->IsAdventureMode() && mLevel <= 4) || mApp->mGameMode == GameMode::GAMEMODE_CHALLENGE_RESODDED)
 		{
-			mResourceGroups.Acquire("DelayLoad_BackgroundUnsodded");
+			mApp->LoadGroup("DelayLoad_BackgroundUnsodded", 0);
 		}
 		break;
 
 	case BackgroundType::BACKGROUND_2_NIGHT:
-		mResourceGroups.Acquire("DelayLoad_Background2");
+		mApp->LoadGroup("DelayLoad_Background2", 0);
 		break;
 
 	case BackgroundType::BACKGROUND_3_POOL:
-		mResourceGroups.Acquire("DelayLoad_Background3");
+		mApp->LoadGroup("DelayLoad_Background3", 0);
 		break;
 
 	case BackgroundType::BACKGROUND_4_FOG:
-		mResourceGroups.Acquire("DelayLoad_Background4");
+		mApp->LoadGroup("DelayLoad_Background4", 0);
 		break;
 
 	case BackgroundType::BACKGROUND_5_ROOF:
-		mResourceGroups.Acquire("DelayLoad_Background5");
+		mApp->LoadGroup("DelayLoad_Background5", 0);
 		break;
 
 	case BackgroundType::BACKGROUND_6_BOSS:
-		mResourceGroups.Acquire("DelayLoad_Background6");
+		mApp->LoadGroup("DelayLoad_Background6", 0);
 		break;
 
 	case BackgroundType::BACKGROUND_GREENHOUSE:
-		mResourceGroups.Acquire("DelayLoad_GreenHouseGarden");
-		mResourceGroups.Acquire("DelayLoad_GreenHouseOverlay");
+		mApp->LoadGroup("DelayLoad_GreenHouseGarden", 0);
+		mApp->LoadGroup("DelayLoad_GreenHouseOverlay", 0);
 		break;
 
 	case BackgroundType::BACKGROUND_TREEOFWISDOM:
@@ -854,18 +841,22 @@ void Board::LoadBackgroundImages()
 		break;
 
 	case BackgroundType::BACKGROUND_ZOMBIQUARIUM:
-		mResourceGroups.Acquire("DelayLoad_Zombiquarium");
-		mResourceGroups.Acquire("DelayLoad_GreenHouseOverlay");
+		mApp->LoadGroup("DelayLoad_Zombiquarium", 0);
+		mApp->LoadGroup("DelayLoad_GreenHouseOverlay", 0);
 		break;
 
 	case BackgroundType::BACKGROUND_MUSHROOM_GARDEN:
-		mResourceGroups.Acquire("DelayLoad_MushroomGarden");
+		mApp->LoadGroup("DelayLoad_MushroomGarden", 0);
 		break;
 
+	
+		
 	default:
 		PVZP_ASSERT(false);
 		break;
 	}
+
+
 }
 
 void Board::PickBackground()
@@ -1673,6 +1664,37 @@ void Board::StartLevel()
 		mApp->mSoundSystem->GamePause(false);
 	}
 
+	// --- НАЧАЛО БЛОКА АВТОСПАВНА ЗОМБОССА ---
+		bool aCanSpawnBoss = mApp->IsAdventureMode() || mApp->IsSurvivalMode() || mApp->IsFinalBossLevel() ||
+		(mApp->mGameMode >= GameMode::GAMEMODE_SURVIVAL_NORMAL_STAGE_1 &&
+		 mApp->mGameMode <= GameMode::GAMEMODE_CHALLENGE_BUNGEE_BLITZ &&
+		 mApp->mGameMode != GameMode::GAMEMODE_CHALLENGE_ZEN_GARDEN &&
+		 mApp->mGameMode != GameMode::GAMEMODE_TREE_OF_WISDOM &&
+		 mApp->mGameMode != GameMode::GAMEMODE_CHALLENGE_ZOMBIQUARIUM &&
+		 !mApp->IsSquirrelLevel());
+
+	bool aHasAllyBoss = false;
+	for (Zombie* aZombie : mZombies)
+	{
+		if (!aZombie->mDead && aZombie->mZombieType == ZombieType::ZOMBIE_BOSS && aZombie->mMindControlled)
+		{
+			aHasAllyBoss = true;
+			break;
+		}
+	}
+
+	if (aCanSpawnBoss && !aHasAllyBoss)
+	{
+		Zombie::PreloadZombieResources(ZombieType::ZOMBIE_BOSS);
+		Zombie* aBoss = AddZombieInRow(ZombieType::ZOMBIE_BOSS, 0, 0);
+		if (aBoss)
+		{
+			aBoss->StartMindControlled();
+		}
+	}
+
+	// --- КОНЕЦ БЛОКА АВТОСПАВНА ЗОМБОССА ---
+
 	if (mApp->mGameMode == GameMode::GAMEMODE_CHALLENGE_ICE ||
 		mApp->mGameMode == GameMode::GAMEMODE_CHALLENGE_ZEN_GARDEN ||
 		mApp->mGameMode == GameMode::GAMEMODE_TREE_OF_WISDOM ||
@@ -1682,6 +1704,8 @@ void Board::StartLevel()
 		return;
 
 	mApp->mMusic->StartGameMusic();
+
+
 }
 
 LawnMower* Board::GetBottomLawnMower()
@@ -1693,7 +1717,7 @@ LawnMower* Board::GetBottomLawnMower()
 			continue;
 		if (aLawnMower->mMowerState == LawnMowerState::MOWER_TRIGGERED || aLawnMower->mMowerState == LawnMowerState::MOWER_SQUISHED)
 			continue;
-
+ 
 		if (aBottomMower == nullptr || aBottomMower->mRow < aLawnMower->mRow)
 		{
 			aBottomMower = aLawnMower;
@@ -6431,7 +6455,7 @@ void Board::DrawGameObjects(Graphics* g)
 			break;
 		}
 
-		case RenderObjectType::RENDER_ITEM_ZOMBIE_BUNGEE_TARGET:
+						case RenderObjectType::RENDER_ITEM_ZOMBIE_BUNGEE_TARGET:
 		{
 			Zombie* aZombie = aRenderItem.mZombie;
 			aZombie->DrawBungeeTarget(g);
@@ -6440,11 +6464,13 @@ void Board::DrawGameObjects(Graphics* g)
 
 		case RenderObjectType::RENDER_ITEM_BOSS_PART:
 		{
-			Zombie* aBossZombie = GetBossZombie();
-			if (aBossZombie && aBossZombie->BeginDraw(g))
+			for (Zombie* aBossZombie : mZombies)
 			{
-				aBossZombie->DrawBossPart(g, aRenderItem.mBossPart);
-				aBossZombie->EndDraw(g);
+				if (!aBossZombie->mDead && aBossZombie->mZombieType == ZombieType::ZOMBIE_BOSS && aBossZombie->BeginDraw(g))
+				{
+					aBossZombie->DrawBossPart(g, aRenderItem.mBossPart);
+					aBossZombie->EndDraw(g);
+				}
 			}
 			break;
 		}
@@ -9252,17 +9278,21 @@ bool Board::BungeeIsTargetingCell(int theGridX, int theGridY)
 
 Zombie* Board::GetBossZombie()
 {
+	Zombie* aFallbackBoss = nullptr;
 	for (Zombie* aZombie : mZombies)
 	{
 		if (aZombie->mDead)
 			continue;
 		if (aZombie->mZombieType == ZombieType::ZOMBIE_BOSS)
 		{
-			return aZombie;
+			if (!aZombie->mMindControlled)
+				return aZombie;
+			aFallbackBoss = aZombie;
 		}
 	}
-	return nullptr;
+	return aFallbackBoss;
 }
+
 
 Plant* Board::FindUmbrellaPlant(int theGridX, int theGridY)
 {
